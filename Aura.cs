@@ -1,9 +1,12 @@
-// Aura: passt Farben, Taskleiste und Desktop-Symbole an den Hintergrund an.
+// Aura: Bild rein, und der ganze Desktop passt dazu.
+// Farben, Hintergrund, Taskleiste und Symbole richten sich nach dem Bild.
 
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -13,121 +16,334 @@ static class Program
     static extern bool SetProcessDPIAware();
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         SetProcessDPIAware();
         Application.EnableVisualStyles();
-        Application.Run(new AuraForm());
+        // Ein Bild, das man auf das Symbol von Aura zieht, kommt hier als Datei an.
+        AuraForm form = new AuraForm();
+        if (args.Length > 0) form.Shown += delegate { form.TakeFile(args[0]); };
+        Application.Run(form);
     }
 }
 
 class Pack
 {
-    public string Name, Shape;
-    public Color[] Colors; // null = aus dem Hintergrund
-    public bool Split;
+    public string Name, Shape = "Aus dem Weg";
+    public Color[] Colors; // null = aus dem Bild
+    public bool Split = true, World; // World: Aura malt den Hintergrund selbst
+    public float CenterY = 0.5f;
+    public int Size = 90;
 
-    static Pack Make(string name, string shape, bool split, int a, int b, int c)
+    static Color[] Three(int a, int b, int c)
     {
-        Color[] colors = { Color.FromArgb(255, Color.FromArgb(a)), Color.FromArgb(255, Color.FromArgb(b)), Color.FromArgb(255, Color.FromArgb(c)) };
-        return new Pack { Name = name, Shape = shape, Split = split, Colors = colors };
+        return new Color[] { Color.FromArgb(255, Color.FromArgb(a)), Color.FromArgb(255, Color.FromArgb(b)), Color.FromArgb(255, Color.FromArgb(c)) };
     }
 
     public static readonly Pack[] All =
     {
-        new Pack { Name = "Dein Bild", Shape = "Aus dem Weg", Split = true },
-        Make("Doom", "Rahmen", true, 0x5BE36A, 0x1F7A3D, 0xB9C4C9),
-        Make("Silver Surfer", "Kreis", true, 0xF4F8FF, 0x9FB4D0, 0x5B6FA8),
-        Make("Blutmond", "Kreis", true, 0xFF3B3B, 0xA10F2B, 0xFFB08A),
-        Make("Synthwave", "Blitz", false, 0xFF2E9A, 0x8A2BFF, 0x24D8FF),
-        Make("Goldrausch", "Stern", true, 0xFFE27A, 0xE5A823, 0x9C5A12),
-        Make("Kirschblüte", "Herz", true, 0xFFC4DC, 0xFF7FAE, 0xC2456F),
-        Make("Tiefsee", "Aus dem Weg", false, 0x4CF0E0, 0x1487C9, 0x0B2F73)
+        new Pack { Name = "Dein Bild" },
+        new Pack { Name = "Nordlicht", World = true, Colors = Three(0x3DF5C0, 0x1C9E9A, 0x8C5BFF) },
+        new Pack { Name = "Vulkan", World = true, Colors = Three(0xFF7A2A, 0xD8321E, 0xFFD27A) },
+        new Pack { Name = "Wüstenmond", World = true, Shape = "Kreis", CenterY = 0.41f, Size = 78, Colors = Three(0xFFB98A, 0xD9567A, 0x7A4BB0) },
+        new Pack { Name = "Neonstadt", World = true, Shape = "Rahmen", Split = false, Colors = Three(0xFF3FA8, 0x8A35FF, 0x35F0FF) },
+        new Pack { Name = "Tiefsee", World = true, Colors = Three(0x5FE3DC, 0x1487C9, 0xFF9AD5) },
+        new Pack { Name = "Papierwelt", World = true, Shape = "Herz", Size = 92, Colors = Three(0xFF7A59, 0xD96C75, 0xF6C08C) },
+        new Pack { Name = "Orbit", World = true, Shape = "Kreis", CenterY = 0.48f, Size = 98, Colors = Three(0xF2A873, 0xC9654E, 0x7FA8E8) },
+        new Pack { Name = "Doom", Shape = "Rahmen", Colors = Three(0x5BE36A, 0x1F7A3D, 0xB9C4C9) },
+        new Pack { Name = "Silver Surfer", Shape = "Kreis", Colors = Three(0xF4F8FF, 0x9FB4D0, 0x5B6FA8) }
     };
 }
 
 class AuraForm : Form
 {
-    readonly Bitmap wall, backdrop;
-    readonly Color[] fromWall;
+    const int PackWidth = 88, PackGap = 6, PackSlant = 22, PackTop = 506, PackBottom = 622;
+
     readonly Rectangle area = Screen.PrimaryScreen.WorkingArea, screen = Screen.PrimaryScreen.Bounds;
+    readonly Rectangle preview = new Rectangle(28, 84, 704, 396);
     readonly int count;
     readonly Size cell;
-    readonly Rectangle preview = new Rectangle(28, 84, 704, 396);
+    readonly List<Bitmap> images = new List<Bitmap>(), art = new List<Bitmap>();
+    readonly Dictionary<string, Bitmap> worlds = new Dictionary<string, Bitmap>();
     readonly List<Button> shapes = new List<Button>();
-    readonly List<Bitmap> images = new List<Bitmap>();
-    readonly CheckBox doTaskbar, doWindows;
-    readonly Button apply, undo;
+    readonly CheckBox doWall, doTaskbar, doWindows;
+    readonly Button apply, undo, pick;
     readonly TrackBar size;
     readonly Label note;
 
+    Bitmap own, wall, backdrop, small; // own = dein Bild, wall = was gerade gezeigt wird
+    Color[] ownColors, colors;
+    bool ownIsNew, filling;
     Pack pack = Pack.All[0];
-    Color[] colors;
     string shape = "Aus dem Weg";
     PointF center;
     List<PointF> spots = new List<PointF>();
 
     public AuraForm()
     {
-        wall = Wallpaper.Load();
-        fromWall = Palette.FromImage(wall);
-        colors = fromWall;
-        center = new PointF(area.X + area.Width / 2f, area.Y + area.Height / 2f);
         string trouble = "";
         try { count = DesktopIcons.Count(); cell = DesktopIcons.Spacing(); images = DesktopIcons.Images(); }
-        catch (Exception) { count = 0; cell = new Size(76, 100); trouble = "Desktop-Symbole sind gerade nicht erreichbar."; }
+        catch (Exception) { cell = new Size(76, 100); trouble = "Desktop-Symbole sind gerade nicht erreichbar."; }
 
         Text = "Aura";
-        Icon = MakeIcon();
         Font = new Font("Segoe UI", 10);
-        ClientSize = new Size(1000, 700);
+        ClientSize = new Size(1000, 690);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
         ForeColor = Color.White;
-
-        // Das Fenster trägt selbst den Hintergrund, stark abgedunkelt und unscharf
-        backdrop = new Bitmap(ClientSize.Width, ClientSize.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-        using (Bitmap tiny = new Bitmap(24, 16, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
-        {
-            using (Graphics g = Graphics.FromImage(tiny)) g.DrawImage(wall, 0, 0, 24, 16);
-            using (Graphics g = Graphics.FromImage(backdrop))
-            {
-                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
-                using (System.Drawing.Imaging.ImageAttributes edge = new System.Drawing.Imaging.ImageAttributes())
-                {
-                    edge.SetWrapMode(WrapMode.TileFlipXY);
-                    g.DrawImage(tiny, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height), 0, 0, 24, 16, GraphicsUnit.Pixel, edge);
-                }
-                using (Brush dark = new SolidBrush(Color.FromArgb(188, 8, 9, 12))) g.FillRectangle(dark, 0, 0, backdrop.Width, backdrop.Height);
-            }
-        }
+        BackColor = Color.FromArgb(12, 13, 17);
+        AllowDrop = true;
 
         for (int i = 0; i < Form2D.Names.Length; i++)
         {
             string name = Form2D.Names[i];
-            Button b = Flat(name, 758 + i % 2 * 110, 112 + i / 2 * 44, i == 6 ? 214 : 104, 38);
+            Button b = Flat(name, 758 + i % 2 * 110, 108 + i / 2 * 42, i == 6 ? 214 : 104, 36);
             b.Click += delegate { shape = name; Changed(); };
             shapes.Add(b);
         }
-        size = new TrackBar { Minimum = 40, Maximum = 100, Value = 90, TickStyle = TickStyle.None, AutoSize = false, Bounds = new Rectangle(752, 320, 226, 28), BackColor = Color.FromArgb(20, 21, 26), AccessibleName = "Größe der Form" };
+        size = new TrackBar { Minimum = 40, Maximum = 100, Value = 90, TickStyle = TickStyle.None, AutoSize = false, Bounds = new Rectangle(752, 302, 226, 28), BackColor = Color.FromArgb(20, 21, 26), AccessibleName = "Größe der Form" };
         size.ValueChanged += delegate { Changed(); };
         Controls.Add(size);
-        doTaskbar = Check("Taskleiste anpassen", 376, TaskbarLink.Folder() != null);
+        doWall = Check("Hintergrund ändern", 344, true);
+        doTaskbar = Check("Taskleiste anpassen", 370, TaskbarLink.Folder() != null);
         doTaskbar.Enabled = doTaskbar.Checked;
         if (!doTaskbar.Enabled) doTaskbar.Text = "Nova Taskbar fehlt";
-        doWindows = Check("Windows-Farbe anpassen", 404, true);
-        apply = Flat("Anwenden", 758, 440, 214, 42);
+        doWindows = Check("Windows-Farbe anpassen", 396, true);
+        apply = Flat("Anwenden", 758, 438, 214, 42);
         apply.Font = new Font("Segoe UI", 11, FontStyle.Bold);
         apply.Click += delegate { Apply(); };
-        undo = Flat("Alles wie vorher", 758, 646, 214, 36);
+        pick = Flat("Bild aussuchen, reinziehen oder mit Strg + V einfügen", 28, 638, 400, 38);
+        pick.Click += delegate { PickFile(); };
+        undo = Flat("Alles wie vorher", 758, 638, 214, 38);
         undo.Click += delegate { Undo(); };
-        note = new Label { AutoSize = false, BackColor = Color.Transparent, Bounds = new Rectangle(28, 652, 710, 24), Text = trouble };
+        note = new Label { AutoSize = false, BackColor = Color.Transparent, Bounds = new Rectangle(440, 636, 310, 42), TextAlign = ContentAlignment.MiddleLeft, Text = trouble };
         Controls.Add(note);
+
+        foreach (Pack p in Pack.All) art.Add(p.World ? Worlds.Paint(p.Name, 320, 180) : null);
+        UseOwn(Wallpaper.Load(), false);
+        Icon = MakeIcon();
+        Choose(0);
+    }
+
+    // ---------- Eigenes Bild ----------
+
+    void UseOwn(Bitmap picture, bool isNew)
+    {
+        own = picture;
+        ownIsNew = isNew;
+        ownColors = Palette.FromImage(own);
+    }
+
+    // Der eigentliche Trick: Bild rein, alles andere passiert von allein.
+    public void TakePicture(Image picture, bool applyNow)
+    {
+        int w = picture.Width, h = picture.Height;
+        UseOwn(Wallpaper.Fill(picture), true);
+        // Die Farben kommen aus dem ganzen Bild, nicht nur aus dem sichtbaren Ausschnitt
+        using (Bitmap all = new Bitmap(picture, 320, 180)) ownColors = Palette.FromImage(all);
+        Choose(0);
+        if (applyNow) Apply();
+        if (w < screen.Width * 0.6 && h < screen.Height * 0.6)
+            note.Text = "Dein Bild ist klein (" + w + " x " + h + "). Ein größeres wird schärfer.";
+    }
+
+    public void TakeFile(string file)
+    {
+        try { using (Bitmap b = Wallpaper.Decode(File.ReadAllBytes(file))) TakePicture(b, true); }
+        catch (Exception) { note.Text = "Das Bild kann ich nicht lesen. Nimm ein JPG, PNG oder WebP."; }
+    }
+
+    void PickFile()
+    {
+        using (OpenFileDialog d = new OpenFileDialog { Title = "Bild für deinen Desktop", Filter = "Bilder|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif;*.jfif;*.avif|Alle Dateien|*.*" })
+            if (d.ShowDialog(this) == DialogResult.OK) TakeFile(d.FileName);
+    }
+
+    bool TakeData(IDataObject data)
+    {
+        string[] files = data.GetData(DataFormats.FileDrop) as string[];
+        if (files != null && files.Length > 0) { TakeFile(files[0]); return true; }
+        Image img = data.GetData(DataFormats.Bitmap, true) as Image;
+        if (img == null) return false;
+        using (img) TakePicture(img, true);
+        return true;
+    }
+
+    protected override void OnDragEnter(DragEventArgs e) { e.Effect = DragDropEffects.Copy; base.OnDragEnter(e); }
+
+    protected override void OnDragDrop(DragEventArgs e)
+    {
+        base.OnDragDrop(e);
+        if (!TakeData(e.Data)) note.Text = "Mach im Browser Rechtsklick, Bild kopieren, und drück hier Strg + V.";
+    }
+
+    protected override bool ProcessCmdKey(ref Message m, Keys k)
+    {
+        if (k == (Keys.Control | Keys.V))
+        {
+            IDataObject data = Clipboard.GetDataObject();
+            if (data == null || !TakeData(data)) note.Text = "In der Zwischenablage ist kein Bild.";
+            return true;
+        }
+        int now = Array.IndexOf(Pack.All, pack);
+        if (k == Keys.F2 || k == Keys.F3) { Choose((now + (k == Keys.F3 ? 1 : Pack.All.Length - 1)) % Pack.All.Length); return true; }
+        return base.ProcessCmdKey(ref m, k);
+    }
+
+    // ---------- Auswahl ----------
+
+    public void Choose(int i)
+    {
+        filling = true;
+        pack = Pack.All[i];
+        if (pack.World)
+        {
+            if (!worlds.ContainsKey(pack.Name))
+            {
+                Cursor = Cursors.WaitCursor;
+                worlds[pack.Name] = Worlds.Paint(pack.Name, screen.Width, screen.Height);
+                Cursor = Cursors.Default;
+            }
+            ShowPicture(worlds[pack.Name]);
+        }
+        else ShowPicture(own);
+        colors = pack.Colors ?? ownColors;
+        shape = pack.Shape;
+        size.Value = pack.Size;
+        center = new PointF(screen.X + screen.Width / 2f, screen.Y + screen.Height * pack.CenterY);
+        filling = false;
         Changed();
     }
+
+    void ShowPicture(Bitmap picture)
+    {
+        if (wall == picture) return;
+        wall = picture;
+        if (small != null) small.Dispose();
+        small = new Bitmap(preview.Width, preview.Height, PixelFormat.Format24bppRgb);
+        using (Graphics g = Graphics.FromImage(small))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(wall, 0, 0, small.Width, small.Height);
+        }
+        // Das Fenster trägt selbst das Bild, stark abgedunkelt und unscharf
+        Bitmap back = new Bitmap(ClientSize.Width, ClientSize.Height, PixelFormat.Format24bppRgb);
+        using (Bitmap tiny = new Bitmap(24, 16, PixelFormat.Format24bppRgb))
+        using (ImageAttributes edge = new ImageAttributes())
+        {
+            using (Graphics g = Graphics.FromImage(tiny)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(small, 0, 0, 24, 16); }
+            using (Graphics g = Graphics.FromImage(back))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                edge.SetWrapMode(WrapMode.TileFlipXY);
+                g.DrawImage(tiny, new Rectangle(0, 0, back.Width, back.Height), 0, 0, 24, 16, GraphicsUnit.Pixel, edge);
+                using (Brush dark = new SolidBrush(Color.FromArgb(176, 8, 9, 12))) g.FillRectangle(dark, 0, 0, back.Width, back.Height);
+            }
+        }
+        if (backdrop != null) backdrop.Dispose();
+        backdrop = back;
+    }
+
+    static Color Ink(Color c) { return c.R * 3 + c.G * 6 + c.B > 1400 ? Color.Black : Color.White; }
+
+    void Changed()
+    {
+        if (filling || wall == null) return;
+        spots = shape == "So lassen" ? new List<PointF>() : Form2D.Layout(shape, count, area, cell, center, size.Value / 100.0, wall);
+        for (int i = 0; i < shapes.Count; i++)
+        {
+            bool on = Form2D.Names[i] == shape;
+            shapes[i].BackColor = on ? colors[1] : Color.FromArgb(34, 36, 43);
+            shapes[i].ForeColor = on ? Ink(colors[1]) : Color.White;
+        }
+        size.Enabled = shape != "Aus dem Weg" && shape != "Rahmen" && shape != "So lassen";
+        apply.BackColor = colors[0];
+        apply.ForeColor = Ink(colors[0]);
+        undo.Visible = Backup.Exists;
+        Invalidate();
+    }
+
+    void Apply()
+    {
+        Cursor = Cursors.WaitCursor;
+        try
+        {
+            Backup.Make();
+            if (doWall.Checked && (pack.World || ownIsNew)) Wallpaper.Set(wall);
+            if (spots.Count > 0)
+            {
+                List<Point> places = new List<Point>();
+                foreach (PointF p in spots) places.Add(new Point((int)(p.X - cell.Width / 2f), (int)(p.Y - cell.Height / 2f)));
+                DesktopIcons.Arrange(places);
+            }
+            if (doTaskbar.Checked) TaskbarLink.Set(colors, pack.Split);
+            // Fast weiße Farben taugen nicht für Schalter und Knöpfe, dann die nächste nehmen
+            if (doWindows.Checked) WindowsColor.Set(Array.Find(colors, c => c.R * 3 + c.G * 6 + c.B < 2100));
+            note.Text = "Fertig, alles passt zusammen. Rechts geht es wieder zurück.";
+        }
+        catch (Exception e) { note.Text = "Das hat nicht geklappt: " + e.Message; }
+        Cursor = Cursors.Default;
+        Changed();
+    }
+
+    void Undo()
+    {
+        try
+        {
+            Backup.Restore();
+            UseOwn(Wallpaper.Load(), false);
+            Choose(0);
+            note.Text = "Alles ist wieder wie vorher.";
+        }
+        catch (Exception e) { note.Text = "Zurücksetzen ging nicht: " + e.Message; }
+        Changed();
+    }
+
+    // ---------- Maus ----------
+
+    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Drag(e); }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        Cursor = PackAt(e.Location) >= 0 ? Cursors.Hand : preview.Contains(e.Location) && size.Enabled ? Cursors.SizeAll : Cursors.Default;
+        if (e.Button == MouseButtons.Left) Drag(e);
+    }
+
+    void Drag(MouseEventArgs e)
+    {
+        if (!preview.Contains(e.Location) || !size.Enabled) return;
+        center = new PointF(screen.X + (e.X - preview.X) * screen.Width / (float)preview.Width, screen.Y + (e.Y - preview.Y) * screen.Height / (float)preview.Height);
+        Changed();
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        int i = PackAt(e.Location);
+        if (i >= 0) Choose(i);
+    }
+
+    // Die Packs sind schräg geschnittene Streifen wie Felder im Comic.
+    static PointF[] Panel(int i)
+    {
+        float x = 28 + i * (PackWidth + PackGap);
+        bool first = i == 0, last = i == Pack.All.Length - 1;
+        return new PointF[] { new PointF(x + (first ? 0 : PackSlant), PackTop), new PointF(x + PackWidth + (last ? 10 : PackSlant), PackTop),
+                              new PointF(x + PackWidth + (last ? 10 : 0), PackBottom), new PointF(x, PackBottom) };
+    }
+
+    static int PackAt(Point p)
+    {
+        for (int i = 0; i < Pack.All.Length; i++)
+            using (GraphicsPath g = new GraphicsPath()) { g.AddPolygon(Panel(i)); if (g.IsVisible(p)) return i; }
+        return -1;
+    }
+
+    // ---------- Malen ----------
 
     Button Flat(string text, int x, int y, int w, int h)
     {
@@ -154,110 +370,10 @@ class AuraForm : Form
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 p.AddPolygon(new PointF[] { new PointF(9, 2), new PointF(31, 2), new PointF(23, 30), new PointF(1, 30) });
-                Gradient(g, p, fromWall, new RectangleF(0, 0, 32, 32), 60);
+                Gradient(g, p, ownColors, new RectangleF(0, 0, 32, 32), 60);
             }
             return Icon.FromHandle(b.GetHicon());
         }
-    }
-
-    static Color Ink(Color c) { return c.R * 3 + c.G * 6 + c.B > 1400 ? Color.Black : Color.White; }
-
-    void Changed()
-    {
-        spots = shape == "So lassen" ? new List<PointF>() : Form2D.Layout(shape, count, area, cell, center, size.Value / 100.0, wall);
-        for (int i = 0; i < shapes.Count; i++)
-        {
-            bool on = Form2D.Names[i] == shape;
-            shapes[i].BackColor = on ? colors[1] : Color.FromArgb(34, 36, 43);
-            shapes[i].ForeColor = on ? Ink(colors[1]) : Color.White;
-        }
-        size.Enabled = shape != "Aus dem Weg" && shape != "Rahmen" && shape != "So lassen";
-        apply.BackColor = colors[0];
-        apply.ForeColor = Ink(colors[0]);
-        undo.Visible = Backup.Exists;
-        Invalidate();
-    }
-
-    void Apply()
-    {
-        try
-        {
-            Backup.Make();
-            if (spots.Count > 0)
-            {
-                List<Point> places = new List<Point>();
-                foreach (PointF p in spots) places.Add(new Point((int)(p.X - cell.Width / 2f), (int)(p.Y - cell.Height / 2f)));
-                DesktopIcons.Arrange(places);
-            }
-            if (doTaskbar.Checked) TaskbarLink.Set(colors, pack.Split);
-            // Fast weiße Farben taugen nicht für Schalter und Knöpfe, dann die nächste nehmen
-            if (doWindows.Checked) WindowsColor.Set(Array.Find(colors, c => c.R * 3 + c.G * 6 + c.B < 2100));
-            note.Text = "Fertig. Mit „Alles wie vorher“ machst du es rückgängig.";
-        }
-        catch (Exception e) { note.Text = "Das hat nicht geklappt: " + e.Message; }
-        Changed();
-    }
-
-    void Undo()
-    {
-        try { Backup.Restore(); note.Text = "Alles ist wieder wie vorher."; }
-        catch (Exception e) { note.Text = "Zurücksetzen ging nicht: " + e.Message; }
-        Changed();
-    }
-
-    // ---------- Maus: Form im Bild verschieben, Packs anklicken ----------
-
-    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Drag(e); }
-    protected override void OnMouseMove(MouseEventArgs e)
-    {
-        base.OnMouseMove(e);
-        Cursor = PackAt(e.Location) >= 0 ? Cursors.Hand : preview.Contains(e.Location) && size.Enabled ? Cursors.SizeAll : Cursors.Default;
-        if (e.Button == MouseButtons.Left) Drag(e);
-    }
-
-    void Drag(MouseEventArgs e)
-    {
-        if (!preview.Contains(e.Location) || !size.Enabled) return;
-        center = new PointF(screen.X + (e.X - preview.X) * screen.Width / (float)preview.Width, screen.Y + (e.Y - preview.Y) * screen.Height / (float)preview.Height);
-        Changed();
-    }
-
-    protected override void OnMouseClick(MouseEventArgs e)
-    {
-        base.OnMouseClick(e);
-        int i = PackAt(e.Location);
-        if (i >= 0) Choose(i);
-    }
-
-    protected override bool ProcessCmdKey(ref Message m, Keys k)
-    {
-        int now = Array.IndexOf(Pack.All, pack);
-        if (k == Keys.F2 || k == Keys.F3) { Choose((now + (k == Keys.F3 ? 1 : Pack.All.Length - 1)) % Pack.All.Length); return true; }
-        return base.ProcessCmdKey(ref m, k);
-    }
-
-    public void Choose(int i)
-    {
-        pack = Pack.All[i];
-        colors = pack.Colors ?? fromWall;
-        shape = pack.Shape;
-        Changed();
-    }
-
-    // Die Packs sind schräg geschnittene Streifen wie Felder im Comic.
-    static PointF[] Panel(int i)
-    {
-        const float w = 112, gap = 7, slant = 26, top = 512, bottom = 632;
-        float x = 28 + i * (w + gap);
-        bool first = i == 0, last = i == Pack.All.Length - 1;
-        return new PointF[] { new PointF(x + (first ? 0 : slant), top), new PointF(x + w + (last ? 0 : slant), top), new PointF(x + w, bottom), new PointF(x, bottom) };
-    }
-
-    static int PackAt(Point p)
-    {
-        for (int i = 0; i < Pack.All.Length; i++)
-            using (GraphicsPath g = new GraphicsPath()) { g.AddPolygon(Panel(i)); if (g.IsVisible(p)) return i; }
-        return -1;
     }
 
     static void Gradient(Graphics g, GraphicsPath path, Color[] c, RectangleF r, float angle)
@@ -281,40 +397,54 @@ class AuraForm : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
+        if (backdrop == null) return;
         g.DrawImageUnscaled(backdrop, 0, 0);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.InterpolationMode = InterpolationMode.HighQualityBilinear;
         using (Font title = new Font("Impact", 34))
-        using (Font small = new Font("Segoe UI", 10))
+        using (Font text = new Font("Segoe UI", 10))
         {
             g.DrawString("AURA", title, Brushes.White, 20, 12);
-            g.DrawString(size.Enabled ? "So sieht dein Desktop gleich aus. Zieh die Form im Bild, wohin du willst." : "So sieht dein Desktop gleich aus.", small, Brushes.Gainsboro, 146, 44);
-            g.DrawString("Deine " + count + " Symbole", small, Brushes.Gainsboro, 756, 86);
-            g.DrawString("Größe der Form", small, Brushes.Gainsboro, 756, 294);
+            g.DrawString(size.Enabled ? "So sieht dein Desktop gleich aus. Zieh die Form im Bild, wohin du willst." : "So sieht dein Desktop gleich aus.", text, Brushes.Gainsboro, 146, 44);
+            g.DrawString("Deine " + count + " Symbole", text, Brushes.Gainsboro, 756, 82);
+            g.DrawString("Größe der Form", text, Brushes.Gainsboro, 756, 278);
         }
+        // Die drei Farben, die Aura gerade benutzt
+        for (int i = 0; i < 3; i++)
+            using (Brush b = new SolidBrush(colors[i]))
+                g.FillPolygon(b, new PointF[] { new PointF(652 + i * 28, 44), new PointF(676 + i * 28, 44), new PointF(670 + i * 28, 66), new PointF(646 + i * 28, 66) });
         DrawPreview(g);
+        for (int i = 0; i < Pack.All.Length; i++) DrawPack(g, i);
+    }
 
-        for (int i = 0; i < Pack.All.Length; i++)
+    void DrawPack(Graphics g, int i)
+    {
+        PointF[] p = Panel(i);
+        Pack k = Pack.All[i];
+        using (GraphicsPath path = new GraphicsPath())
         {
-            PointF[] p = Panel(i);
-            Pack k = Pack.All[i];
-            using (GraphicsPath path = new GraphicsPath())
+            path.AddPolygon(p);
+            RectangleF box = path.GetBounds();
+            Region old = g.Clip;
+            g.SetClip(path);
+            Bitmap picture = i == 0 ? own : art[i];
+            if (picture == null) Gradient(g, path, k.Colors, box, 60);
+            else
             {
-                path.AddPolygon(p);
-                Gradient(g, path, k.Colors ?? fromWall, new RectangleF(p[3].X, p[0].Y, 140, 120), 60);
-                if (k == pack) using (Pen on = new Pen(Color.White, 4) { LineJoin = LineJoin.Miter }) g.DrawPath(on, path);
-                Region old = g.Clip;
-                g.SetClip(path);
-                using (Brush shade = new SolidBrush(Color.FromArgb(175, 8, 9, 12))) g.FillRectangle(shade, p[3].X - 5, 598, 150, 40);
-                using (Font f = new Font("Segoe UI", 10, FontStyle.Bold)) g.DrawString(k.Name, f, Brushes.White, p[3].X + 9, 605);
-                g.Clip = old;
+                float w = box.Height * picture.Width / picture.Height;
+                g.DrawImage(picture, box.X + (box.Width - w) / 2, box.Y, w, box.Height);
             }
+            using (LinearGradientBrush shade = new LinearGradientBrush(new RectangleF(box.X, PackBottom - 50, box.Width, 51), Color.FromArgb(0, 8, 9, 12), Color.FromArgb(225, 8, 9, 12), 90f))
+                g.FillRectangle(shade, box.X - 1, PackBottom - 49, box.Width + 2, 50);
+            using (Font f = new Font("Segoe UI", 8.5f, FontStyle.Bold)) g.DrawString(k.Name, f, Brushes.White, p[3].X + 5, PackBottom - 21);
+            g.Clip = old;
+            if (k == pack) using (Pen on = new Pen(Color.White, 3.5f) { LineJoin = LineJoin.Miter }) g.DrawPath(on, path);
         }
     }
 
     void DrawPreview(Graphics g)
     {
-        g.DrawImage(wall, preview);
+        g.DrawImageUnscaled(small, preview.X, preview.Y);
         float k = preview.Width / (float)screen.Width;
         for (int i = 0; i < spots.Count; i++)
         {
@@ -322,7 +452,8 @@ class AuraForm : Form
             if (i < images.Count && images[i] != null) g.DrawImage(images[i], r);
             else using (GraphicsPath p = Round(r, 7)) using (Brush b = new SolidBrush(Color.Gainsboro)) g.FillPath(b, p);
             using (Brush b = new SolidBrush(Color.FromArgb(170, 255, 255, 255))) g.FillRectangle(b, r.X - 3, r.Bottom + 3, 24, 2);
-        }        float y = preview.Bottom - 17;
+        }
+        float y = preview.Bottom - 17;
         List<RectangleF> bars = new List<RectangleF>();
         if (doTaskbar.Checked && pack.Split) { bars.Add(new RectangleF(preview.X + 4, y, 170, 14)); bars.Add(new RectangleF(preview.Right - 164, y, 160, 14)); }
         else bars.Add(new RectangleF(preview.X + 4, y, preview.Width - 8, 14));

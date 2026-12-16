@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
 [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
@@ -219,54 +220,154 @@ static class DesktopIcons
 
 static class Wallpaper
 {
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool SystemParametersInfo(uint action, uint size, StringBuilder text, uint flags);
 
-    public static Bitmap Load()
+    static string WindowsCopy
+    {
+        get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft\\Windows\\Themes\\TranscodedWallpaper"); }
+    }
+
+    public static string CurrentPath()
     {
         StringBuilder path = new StringBuilder(600);
         SystemParametersInfo(0x73, 600, path, 0);
-        string copy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                                   "Microsoft\\Windows\\Themes\\TranscodedWallpaper");
-        foreach (string file in new string[] { path.ToString(), copy })
+        return path.ToString();
+    }
+
+    public static Bitmap Load()
+    {
+        foreach (string file in new string[] { CurrentPath(), WindowsCopy })
         {
             try
             {
-                if (file.Length == 0 || !File.Exists(file)) continue;
-                using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(file)))
-                using (Image img = Image.FromStream(ms)) return Fill(img, Screen.PrimaryScreen.Bounds.Size);
+                if (file.Length > 0 && File.Exists(file))
+                    using (Bitmap img = Decode(File.ReadAllBytes(file))) return Fill(img);
             }
             catch (Exception) { } // Format nicht lesbar: Kopie von Windows probieren
         }
-        Bitmap plain = new Bitmap(Screen.PrimaryScreen.Bounds.Width, Screen.PrimaryScreen.Bounds.Height);
+        Rectangle s = Screen.PrimaryScreen.Bounds;
+        Bitmap plain = new Bitmap(s.Width, s.Height);
         using (Graphics g = Graphics.FromImage(plain)) g.Clear(SystemColors.Desktop);
         return plain;
     }
 
-    // So zugeschnitten, wie Windows es mit "Ausfüllen" zeigt
-    static Bitmap Fill(Image img, Size screen)
+    // Liest JPG und PNG selbst, WebP und andere neue Formate über Windows.
+    public static Bitmap Decode(byte[] data)
     {
-        Bitmap b = new Bitmap(screen.Width, screen.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-        float k = Math.Max(screen.Width / (float)img.Width, screen.Height / (float)img.Height);
+        using (MemoryStream ms = new MemoryStream(data))
+        {
+            try { using (Image img = Image.FromStream(ms)) return new Bitmap(img); }
+            catch (ArgumentException) { ms.Position = 0; }
+            BitmapSource s = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+            s = new FormatConvertedBitmap(s, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+            Bitmap b = new Bitmap(s.PixelWidth, s.PixelHeight, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            System.Drawing.Imaging.BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), System.Drawing.Imaging.ImageLockMode.WriteOnly, b.PixelFormat);
+            s.CopyPixels(System.Windows.Int32Rect.Empty, d.Scan0, d.Stride * d.Height, d.Stride);
+            b.UnlockBits(d);
+            return b;
+        }
+    }
+
+    // Füllt den ganzen Bildschirm. Ist das Bild viel schmaler als der Bildschirm, bleibt es ganz
+    // sichtbar, und die Seiten werden mit dem unscharfen Bild weich aufgefüllt.
+    public static Bitmap Fill(Image img)
+    {
+        Size screen = Screen.PrimaryScreen.Bounds.Size;
+        Bitmap b = new Bitmap(screen.Width, screen.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        bool narrow = img.Width / (float)img.Height < screen.Width / (float)screen.Height * 0.72f;
         using (Graphics g = Graphics.FromImage(b))
         {
+            g.Clear(Color.Black);
             g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            g.DrawImage(img, (screen.Width - img.Width * k) / 2, (screen.Height - img.Height * k) / 2, img.Width * k, img.Height * k);
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            if (!narrow) { Cover(g, img, screen); return b; }
+
+            using (Bitmap tiny = new Bitmap(40, 22, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+            {
+                using (Graphics t = Graphics.FromImage(tiny)) { t.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; t.DrawImage(img, 0, 0, 40, 22); }
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                Cover(g, tiny, screen);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            }
+            using (Brush dark = new SolidBrush(Color.FromArgb(95, 5, 5, 9))) g.FillRectangle(dark, 0, 0, screen.Width, screen.Height);
+            int w = screen.Height * img.Width / img.Height;
+            using (Bitmap front = new Bitmap(w, screen.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (Graphics t = Graphics.FromImage(front)) { t.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; t.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality; t.DrawImage(img, 0, 0, w, screen.Height); }
+                SoftSides(front, Math.Max(8, w / 5));
+                g.DrawImageUnscaled(front, (screen.Width - w) / 2, 0);
+            }
         }
         return b;
     }
-}
 
+    static void Cover(Graphics g, Image img, Size screen)
+    {
+        float k = Math.Max(screen.Width / (float)img.Width, screen.Height / (float)img.Height), w = img.Width * k, h = img.Height * k;
+        using (System.Drawing.Imaging.ImageAttributes edge = new System.Drawing.Imaging.ImageAttributes())
+        {
+            edge.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
+            g.DrawImage(img, new Rectangle((int)((screen.Width - w) / 2), (int)((screen.Height - h) / 2), (int)Math.Ceiling(w), (int)Math.Ceiling(h)),
+                        0, 0, img.Width, img.Height, GraphicsUnit.Pixel, edge);
+        }
+    }
+
+    static void SoftSides(Bitmap b, int soft)
+    {
+        System.Drawing.Imaging.BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), System.Drawing.Imaging.ImageLockMode.ReadWrite, b.PixelFormat);
+        int[] px = new int[b.Width * b.Height];
+        Marshal.Copy(d.Scan0, px, 0, px.Length);
+        for (int x = 0; x < b.Width; x++)
+        {
+            double k = Math.Min(1, Math.Min(x, b.Width - 1 - x) / (double)soft);
+            k = k * k * (3 - 2 * k);
+            if (k >= 1) continue;
+            for (int y = 0; y < b.Height; y++)
+            {
+                int c = px[y * b.Width + x];
+                px[y * b.Width + x] = (int)(((c >> 24) & 255) * k) << 24 | (c & 0xFFFFFF);
+            }
+        }
+        Marshal.Copy(px, 0, d.Scan0, px.Length);
+        b.UnlockBits(d);
+    }
+    public static void Set(Bitmap image)
+    {
+        string file = Path.Combine(Application.StartupPath, "Hintergrund.png");
+        image.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+        using (RegistryKey k = Registry.CurrentUser.CreateSubKey("Control Panel\\Desktop")) { k.SetValue("WallpaperStyle", "10"); k.SetValue("TileWallpaper", "0"); }
+        Use(file);
+    }
+
+    static void Use(string file)
+    {
+        if (!SystemParametersInfo(0x14, 0, new StringBuilder(file), 3)) throw new InvalidOperationException("Windows hat den Hintergrund nicht angenommen.");
+    }
+
+    // Für "Alles wie vorher". Gibt es das alte Bild nicht mehr, wird die Kopie von Windows aufgehoben.
+    public static string Remember()
+    {
+        string path = CurrentPath();
+        if (path.Length > 0 && File.Exists(path)) return path;
+        string copy = Path.Combine(Application.StartupPath, "Vorher.jpg");
+        if (path.Length > 0 && File.Exists(WindowsCopy)) { File.Copy(WindowsCopy, copy, true); return copy; }
+        return path;
+    }
+
+    public static void Restore(string path) { if (path != CurrentPath()) Use(path); }
+}
 // Die Akzentfarbe von Windows (Startmenü, Fensterränder, Schalter)
 static class WindowsColor
 {
     const string Accent = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent", Dwm = "Software\\Microsoft\\Windows\\DWM",
-                 Desk = "Control Panel\\Desktop";
+                 Desk = "Control Panel\\Desktop", Personal = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
     static readonly string[][] Values =
     {
         new string[] { Accent, "AccentColorMenu" }, new string[] { Accent, "StartColorMenu" }, new string[] { Accent, "AccentPalette" },
         new string[] { Dwm, "AccentColor" }, new string[] { Dwm, "ColorizationColor" }, new string[] { Dwm, "ColorizationAfterglow" },
-        new string[] { Desk, "AutoColorization" }
+        new string[] { Desk, "AutoColorization" }, new string[] { Desk, "WallpaperStyle" }, new string[] { Desk, "TileWallpaper" },
+        new string[] { Dwm, "ColorPrevalence" }, new string[] { Personal, "ColorPrevalence" }
     };
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -294,7 +395,10 @@ static class WindowsColor
             k.SetValue("AccentColor", abgr, RegistryValueKind.DWord);
             k.SetValue("ColorizationColor", argb, RegistryValueKind.DWord);
             k.SetValue("ColorizationAfterglow", argb, RegistryValueKind.DWord);
+            k.SetValue("ColorPrevalence", 1, RegistryValueKind.DWord); // farbige Fensterränder
         }
+        // Startmenü und Taskleiste in einem dunklen Ton derselben Farbe
+        using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Personal)) k.SetValue("ColorPrevalence", 1, RegistryValueKind.DWord);
         // Sonst überschreibt Windows die Farbe beim nächsten Hintergrundwechsel
         using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Desk)) k.SetValue("AutoColorization", 0, RegistryValueKind.DWord);
         Tell();
@@ -394,6 +498,7 @@ static class Backup
         all.Add("[Symbole]"); all.AddRange(DesktopIcons.Read());
         all.Add("[Farbe]"); all.AddRange(WindowsColor.Read());
         all.Add("[Taskleiste]"); all.AddRange(TaskbarLink.Read());
+        all.Add("[Bild]"); all.Add(Wallpaper.Remember());
         File.WriteAllLines(File1, all.ToArray());
     }
 
@@ -407,6 +512,7 @@ static class Backup
         DesktopIcons.Restore(parts["[Symbole]"]);
         WindowsColor.Restore(parts["[Farbe]"]);
         TaskbarLink.Restore(parts["[Taskleiste]"].ToArray());
+        if (parts.ContainsKey("[Bild]") && parts["[Bild]"].Count > 0) Wallpaper.Restore(parts["[Bild]"][0]);
         File.Delete(File1);
     }
 }
