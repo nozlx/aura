@@ -70,6 +70,9 @@ interface IFolderView2
     void SetExtendedTileViewProperties(); void SetText();
     void SetCurrentFolderFlags(uint mask, uint flags);
     uint GetCurrentFolderFlags();
+    void GetSortColumnCount(); void SetSortColumns(); void GetSortColumns(); void GetItem(); void GetVisibleItem();
+    void GetSelectedItem(); void GetSelection(); void GetSelectionState(); void InvokeVerbOnSelection(); void SetViewModeAndIconSize();
+    void GetViewModeAndIconSize(out int mode, out int size);
 }
 
 static class DesktopIcons
@@ -94,6 +97,14 @@ static class DesktopIcons
     {
         XY s = View().GetSpacing();
         return new Size(Math.Max(60, s.X), Math.Max(60, s.Y));
+    }
+
+    // Windows rechnet ab der linken Kante vom Bild, der Name ragt auf beiden Seiten darüber hinaus.
+    public static int IconSize()
+    {
+        int mode, size;
+        View().GetViewModeAndIconSize(out mode, out size);
+        return size < 16 || size > 256 ? 48 : size;
     }
 
     static string Name(IShellFolder folder, IntPtr item)
