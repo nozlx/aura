@@ -73,7 +73,8 @@ class AuraForm : Form
 
     Bitmap own, wall, backdrop, small; // own = dein Bild, wall = was gerade gezeigt wird
     Color[] ownColors, colors;
-    bool ownIsNew, filling;
+    Bitmap applied; // liegt gerade wirklich auf dem Desktop
+    bool filling, working;
     Pack pack = Pack.All[0];
     string shape = "Aus dem Weg";
     PointF center;
@@ -122,25 +123,28 @@ class AuraForm : Form
         Controls.Add(note);
 
         foreach (Pack p in Pack.All) art.Add(p.World ? Worlds.Paint(p.Name, 320, 180) : null);
-        UseOwn(Wallpaper.Load(), false);
+        bool same;
+        UseOwn(Wallpaper.LoadOwn(out same));
+        if (same) applied = own;
         Icon = MakeIcon();
         Choose(0);
     }
 
     // ---------- Eigenes Bild ----------
 
-    void UseOwn(Bitmap picture, bool isNew)
+    void UseOwn(Bitmap picture)
     {
         own = picture;
-        ownIsNew = isNew;
         ownColors = Palette.FromImage(own);
     }
 
     // Der eigentliche Trick: Bild rein, alles andere passiert von allein.
     public void TakePicture(Image picture, bool applyNow)
     {
+        if (working) return;
         int w = picture.Width, h = picture.Height;
-        UseOwn(Wallpaper.Fill(picture), true);
+        UseOwn(Wallpaper.Fill(picture));
+        if (applyNow) Wallpaper.KeepOwn(own);
         // Die Farben kommen aus dem ganzen Bild, nicht nur aus dem sichtbaren Ausschnitt
         using (Bitmap all = new Bitmap(picture, 320, 180)) ownColors = Palette.FromImage(all);
         Choose(0);
@@ -266,42 +270,61 @@ class AuraForm : Form
         Invalidate();
     }
 
+    // Muss der Hintergrund gewechselt werden, oder ist dieses Bild schon drauf?
+    public bool NeedsWall { get { return doWall.Checked && wall != applied; } }
+
     void Apply()
     {
-        Cursor = Cursors.WaitCursor;
-        try
+        Bitmap shown = wall, copy = NeedsWall ? new Bitmap(wall) : null;
+        List<Point> places = new List<Point>();
+        foreach (PointF p in spots) places.Add(new Point((int)(p.X - cell.Width / 2f), (int)(p.Y - cell.Height / 2f)));
+        Color[] use = (Color[])colors.Clone();
+        bool split = pack.Split, bar = doTaskbar.Checked, windows = doWindows.Checked;
+        Work("Moment, ich passe alles an ...", "Fertig, alles passt zusammen. Rechts geht es wieder zurück.", delegate
         {
             Backup.Make();
-            if (doWall.Checked && (pack.World || ownIsNew)) Wallpaper.Set(wall);
-            if (spots.Count > 0)
-            {
-                List<Point> places = new List<Point>();
-                foreach (PointF p in spots) places.Add(new Point((int)(p.X - cell.Width / 2f), (int)(p.Y - cell.Height / 2f)));
-                DesktopIcons.Arrange(places);
-            }
-            if (doTaskbar.Checked) TaskbarLink.Set(colors, pack.Split);
+            if (places.Count > 0) DesktopIcons.Arrange(places);
+            if (copy != null) using (copy) Wallpaper.Set(copy);
+            if (bar) TaskbarLink.Set(use, split);
             // Fast weiße Farben taugen nicht für Schalter und Knöpfe, dann die nächste nehmen
-            if (doWindows.Checked) WindowsColor.Set(Array.Find(colors, c => c.R * 3 + c.G * 6 + c.B < 2100));
-            note.Text = "Fertig, alles passt zusammen. Rechts geht es wieder zurück.";
-        }
-        catch (Exception e) { note.Text = "Das hat nicht geklappt: " + e.Message; }
-        Cursor = Cursors.Default;
-        Changed();
+            if (windows) WindowsColor.Set(Array.Find(use, c => c.R * 3 + c.G * 6 + c.B < 2100));
+        }, delegate { if (copy != null) applied = shown; });
     }
 
     void Undo()
     {
-        try
+        Work("Moment, ich stelle alles zurück ...", "Alles ist wieder wie vorher.", delegate { Backup.Restore(); Wallpaper.ForgetOwn(); }, delegate
         {
-            Backup.Restore();
-            UseOwn(Wallpaper.Load(), false);
+            UseOwn(Wallpaper.Load());
+            applied = own;
             Choose(0);
-            note.Text = "Alles ist wieder wie vorher.";
-        }
-        catch (Exception e) { note.Text = "Zurücksetzen ging nicht: " + e.Message; }
-        Changed();
+        });
     }
 
+    // Windows braucht für manches ein paar Sekunden. Im Hintergrund bleibt das Fenster dabei benutzbar.
+    void Work(string busy, string done, Action job, Action after)
+    {
+        if (working) return;
+        working = true;
+        note.Text = busy;
+        apply.Enabled = undo.Enabled = pick.Enabled = false;
+        System.Threading.Thread t = new System.Threading.Thread(delegate()
+        {
+            string trouble = null;
+            try { job(); } catch (Exception e) { trouble = e.Message; }
+            MethodInvoker finish = delegate
+            {
+                working = false;
+                apply.Enabled = undo.Enabled = pick.Enabled = true;
+                if (trouble == null) after();
+                note.Text = trouble == null ? done : "Das hat nicht geklappt: " + trouble;
+                Changed();
+            };
+            try { BeginInvoke(finish); } catch (InvalidOperationException) { } // Fenster ist schon zu
+        });
+        t.SetApartmentState(System.Threading.ApartmentState.STA);
+        t.Start(); // kein Hintergrund-Thread: wird auch beim Schließen sauber fertig
+    }
     // ---------- Maus ----------
 
     protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Drag(e); }
