@@ -1,41 +1,53 @@
+<div align="center">
+
+<img src="docs/icon.png" width="110" alt="Aura Logo">
+
 # Aura
 
-Wirf ein Bild rein, und Aura macht den ganzen Desktop passend dazu. Von allein.
+**Wirf ein Bild rein. Dein ganzer Desktop passt dazu.**
 
-## Was passiert mit deinem Bild?
+<img src="docs/wuestenmond.jpg" width="900" alt="Wüstenmond, eine der Welten von Aura">
 
-1. Es wird dein Hintergrund. Hochkant-Bilder bleiben ganz sichtbar, die Seiten werden weich aufgefüllt.
-2. Aura sucht die drei stärksten Farben heraus.
-3. Taskleiste, Startmenü und Fensterränder bekommen diese Farben.
-4. Deine Desktop-Symbole wandern an ruhige Stellen, damit das Motiv frei bleibt.
+</div>
 
-So kommt das Bild rein: im Browser **Bild kopieren** und in Aura **Strg + V** drücken, die Datei ins Fenster ziehen, sie direkt auf das Symbol von Aura ziehen oder auf „Bild aussuchen“ klicken. JPG, PNG und WebP gehen.
+## Was ist das?
 
-## Fertige Welten
+Aura schaut sich dein Bild an, findet die drei stärksten Farben und baut daraus den Look für Windows 11: Hintergrund, Taskleiste, Startmenü, Fensterränder und sogar die Plätze deiner Symbole. Ein Klick, und alles ist wieder wie vorher.
 
-Nordlicht, Vulkan, Wüstenmond, Neonstadt, Tiefsee, Papierwelt und Orbit. Aura malt sie selbst in der Größe deines Bildschirms, es sind keine fremden Bilder dabei. Dazu gibt es die Farb-Packs Doom und Silver Surfer, die deinen Hintergrund behalten.
+## Was Aura kann
 
-## Symbole in Form
+| | |
+|---|---|
+| 🖼 **Bild rein, fertig** | Im Browser **Bild kopieren**, in Aura **Strg + V**. Oder die Datei ins Fenster ziehen. JPG, PNG und WebP. |
+| 🎨 **Passende Farben** | Bunte Bilder färben Windows ein, schwarz-weiße werden zu echtem Silber. |
+| ✨ **Symbole mit Plan** | Aus dem Weg geräumt, damit man das Motiv sieht, oder als Stern, Kreis, Herz, Blitz oder Rahmen. |
+| 📱 **Hochkant? Kein Problem** | Das Bild bleibt ganz sichtbar, die Seiten werden weich aufgefüllt. |
+| 🌍 **Sieben eigene Welten** | Von Aura selbst gemalt, in der Größe deines Bildschirms. |
+| ↩ **Alles wie vorher** | Stellt Hintergrund, Farben, Taskleiste und jedes Symbol wieder zurück. |
 
-Stern, Kreis, Herz, Blitz oder Rahmen. Du ziehst die Form in der Vorschau, wohin du willst, und stellst die Größe ein. Was nicht hineinpasst, kommt ordentlich an den Rand.
+## Die Welten
 
-## Starten
+<p align="center">
+  <img src="docs/nordlicht.jpg" width="32%" alt="Nordlicht">
+  <img src="docs/vulkan.jpg" width="32%" alt="Vulkan">
+  <img src="docs/neonstadt.jpg" width="32%" alt="Neonstadt">
+  <img src="docs/tiefsee.jpg" width="32%" alt="Tiefsee">
+  <img src="docs/papierwelt.jpg" width="32%" alt="Papierwelt">
+  <img src="docs/orbit.jpg" width="32%" alt="Orbit">
+</p>
+## In einer Minute startklar
 
-Du brauchst Windows 11.
+1. Oben auf **Code → Download ZIP** klicken und die Datei entpacken.
+2. Doppelklick auf `build.bat`. Das baut die App mit dem, was Windows schon dabei hat.
+3. Doppelklick auf `Aura.exe`. Fertig!
 
-1. Klick auf **Code** und dann auf **Download ZIP** und entpacke die Datei.
-2. Doppelklick auf `build.bat`. Das baut `Aura.exe`.
-3. Doppelklick auf `Aura.exe`.
+Windows warnt vielleicht, weil die App nicht digital signiert ist. Der ganze Code liegt hier offen, du kannst also vorher nachschauen.
 
-Für die leuchtende Taskleiste brauchst du zusätzlich [Nova Taskbar](https://github.com/nozlx/nova-taskbar). Starte sie einfach vorher.
-
-## Wieder zurück
-
-**Alles wie vorher** stellt Hintergrund, Symbole, Farben und Taskleiste so her, wie sie vor dem ersten Anwenden waren. Aura merkt sich das in `Vorher.txt` neben der EXE, also lösch die Datei nicht.
+Für die Taskleiste aus Glas brauchst du zusätzlich [Nova Taskbar](https://github.com/nozlx/nova-taskbar). Starte sie einfach vorher.
 
 ## Gut zu wissen
 
-- Symbole werden nur verschoben. Aura bewegt, löscht oder verändert keine deiner Dateien.
-- Es geht nicht ins Internet und braucht keine Admin-Rechte.
-- „Symbole automatisch anordnen“ und „Am Raster ausrichten“ werden ausgeschaltet, sonst hält keine Form. Beim Zurücksetzen ist beides wieder wie vorher.
-- Die Farben werden berechnet, es steckt keine Online-KI dahinter.
+- Symbole werden nur verschoben. Aura löscht oder verändert keine deiner Dateien.
+- Kein Internet, keine Admin-Rechte, keine Online-KI: Die Farben rechnet dein PC selbst aus.
+- Aura merkt sich den alten Zustand in `Vorher.txt` neben der App. Lösch die Datei nicht, sonst geht „Alles wie vorher“ nicht mehr.
+- Läuft auf **Windows 11**.
