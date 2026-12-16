@@ -61,7 +61,7 @@ class AuraForm : Form
 
     readonly Rectangle area = Screen.PrimaryScreen.WorkingArea, screen = Screen.PrimaryScreen.Bounds;
     readonly Rectangle preview = new Rectangle(28, 84, 704, 396);
-    readonly int count;
+    readonly int count, icon = 48;
     readonly Size cell;
     readonly List<Bitmap> images = new List<Bitmap>(), art = new List<Bitmap>();
     readonly Dictionary<string, Bitmap> worlds = new Dictionary<string, Bitmap>();
@@ -83,7 +83,7 @@ class AuraForm : Form
     public AuraForm()
     {
         string trouble = "";
-        try { count = DesktopIcons.Count(); cell = DesktopIcons.Spacing(); images = DesktopIcons.Images(); }
+        try { count = DesktopIcons.Count(); cell = DesktopIcons.Spacing(); icon = DesktopIcons.IconSize(); images = DesktopIcons.Images(); }
         catch (Exception) { cell = new Size(76, 100); trouble = "Desktop-Symbole sind gerade nicht erreichbar."; }
 
         Text = "Aura";
@@ -273,11 +273,17 @@ class AuraForm : Form
     // Muss der Hintergrund gewechselt werden, oder ist dieses Bild schon drauf?
     public bool NeedsWall { get { return doWall.Checked && wall != applied; } }
 
+    public List<Point> Places()
+    {
+        List<Point> places = new List<Point>();
+        foreach (PointF p in spots) places.Add(new Point((int)(p.X - icon / 2f), (int)(p.Y - cell.Height / 2f)));
+        return places;
+    }
+
     void Apply()
     {
         Bitmap shown = wall, copy = NeedsWall ? new Bitmap(wall) : null;
-        List<Point> places = new List<Point>();
-        foreach (PointF p in spots) places.Add(new Point((int)(p.X - cell.Width / 2f), (int)(p.Y - cell.Height / 2f)));
+        List<Point> places = Places();
         Color[] use = (Color[])colors.Clone();
         bool split = pack.Split, bar = doTaskbar.Checked, windows = doWindows.Checked;
         Work("Moment, ich passe alles an ...", "Fertig, alles passt zusammen. Rechts geht es wieder zurück.", delegate
