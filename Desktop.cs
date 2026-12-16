@@ -332,9 +332,28 @@ static class Wallpaper
         Marshal.Copy(px, 0, d.Scan0, px.Length);
         b.UnlockBits(d);
     }
+    static string Mine { get { return Path.Combine(Application.StartupPath, "Hintergrund.png"); } }
+    static string Own { get { return Path.Combine(Application.StartupPath, "DeinBild.png"); } }
+
+    // Merkt sich dein eigenes Bild, damit man nach einer Welt wieder zurückwechseln kann.
+    public static void KeepOwn(Bitmap image) { image.Save(Own, System.Drawing.Imaging.ImageFormat.Png); }
+    public static void ForgetOwn() { if (File.Exists(Own)) File.Delete(Own); }
+
+    // Liegt gerade eine Welt von Aura auf dem Desktop, ist "dein Bild" das letzte eigene oder das von vorher.
+    public static Bitmap LoadOwn(out bool same)
+    {
+        same = false;
+        if (string.Equals(CurrentPath(), Mine, StringComparison.OrdinalIgnoreCase))
+            foreach (string file in new string[] { Own, Backup.Picture() })
+                try { if (file != null && File.Exists(file)) using (Bitmap b = Decode(File.ReadAllBytes(file))) return Fill(b); }
+                catch (Exception) { } // nicht lesbar: das nächste probieren
+        same = true;
+        return Load();
+    }
+
     public static void Set(Bitmap image)
     {
-        string file = Path.Combine(Application.StartupPath, "Hintergrund.png");
+        string file = Mine;
         image.Save(file, System.Drawing.Imaging.ImageFormat.Png);
         using (RegistryKey k = Registry.CurrentUser.CreateSubKey("Control Panel\\Desktop")) { k.SetValue("WallpaperStyle", "10"); k.SetValue("TileWallpaper", "0"); }
         Use(file);
@@ -342,7 +361,7 @@ static class Wallpaper
 
     static void Use(string file)
     {
-        if (!SystemParametersInfo(0x14, 0, new StringBuilder(file), 3)) throw new InvalidOperationException("Windows hat den Hintergrund nicht angenommen.");
+        if (!SystemParametersInfo(0x14, 0, new StringBuilder(file), 1)) throw new InvalidOperationException("Windows hat den Hintergrund nicht angenommen.");
     }
 
     // Für "Alles wie vorher". Gibt es das alte Bild nicht mehr, wird die Kopie von Windows aufgehoben.
@@ -438,7 +457,7 @@ static class WindowsColor
     static void Tell()
     {
         IntPtr r;
-        SendMessageTimeout((IntPtr)0xFFFF, 0x1A, IntPtr.Zero, "ImmersiveColorSet", 2, 300, out r);
+        SendMessageTimeout((IntPtr)0xFFFF, 0x1A, IntPtr.Zero, "ImmersiveColorSet", 2, 120, out r);
     }
 }
 
@@ -490,6 +509,14 @@ static class Backup
 {
     static string File1 { get { return Path.Combine(Application.StartupPath, "Vorher.txt"); } }
     public static bool Exists { get { return File.Exists(File1); } }
+
+    public static string Picture()
+    {
+        if (!Exists) return null;
+        string[] lines = File.ReadAllLines(File1);
+        int i = Array.IndexOf(lines, "[Bild]");
+        return i >= 0 && i + 1 < lines.Length ? lines[i + 1] : null;
+    }
 
     public static void Make()
     {
