@@ -408,7 +408,8 @@ static class WindowsColor
         int abgr = unchecked((int)0xFF000000) | c.B << 16 | c.G << 8 | c.R;
         int argb = unchecked((int)0xC4000000) | c.R << 16 | c.G << 8 | c.B;
         byte[] palette = new byte[32];
-        double[] light = { 0.65, 0.45, 0.22, 0, -0.2, -0.4, -0.6, 0 };
+        // Die dunklen Töne nimmt Windows für Taskleiste und Startmenü. Fast schwarz wirkt wie dunkles Glas.
+        double[] light = { 0.65, 0.45, 0.22, 0, -0.82, -0.93, -0.96, 0 };
         for (int i = 0; i < 8; i++)
         {
             Color s = Palette.Mix(c, light[i] > 0 ? Color.White : Color.Black, Math.Abs(light[i]));
@@ -500,6 +501,7 @@ static class TaskbarLink
         foreach (string line in Read()) { string[] p = line.Split('='); if (p.Length == 2) all[p[0]] = p[1]; }
         for (int i = 0; i < 3; i++) all["Farbe" + (i + 1)] = (colors[i].ToArgb() & 0xFFFFFF).ToString();
         all["Einzeln"] = split ? "1" : "0";
+        all["Durchsichtig"] = "18"; // genug für das Glas, Symbole bleiben klar
         List<string> lines = new List<string>();
         foreach (KeyValuePair<string, string> p in all) lines.Add(p.Key + "=" + p.Value);
         File.WriteAllLines(Path.Combine(f, "Einstellungen.txt"), lines.ToArray());

@@ -36,6 +36,18 @@ static class Palette
         }
     }
 
+    // Schwarz-weiße Bilder: Silber in genau dem Ton, den die hellen Stellen haben.
+    static Color[] Silver(int[] px)
+    {
+        double r = 0, g = 0, b = 0;
+        foreach (int c in px)
+            if (Gray(c) > 110) { r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255; }
+        double top = Math.Max(r, Math.Max(g, b));
+        if (top <= 0) { r = 0.97; g = 0.985; b = top = 1; }
+        Color tone = Color.FromArgb((int)(r / top * 250), (int)(g / top * 250), (int)(b / top * 250));
+        return new Color[] { tone, Mix(tone, Color.Black, 0.36), Mix(tone, Color.Black, 0.62) };
+    }
+
     // Die kräftigsten Farben im Bild. Ist es fast grau, wird daraus ein silberner Verlauf.
     public static Color[] FromImage(Bitmap img)
     {
@@ -55,7 +67,7 @@ static class Palette
             all += k;
         }
         if (all < px.Length * 0.006)
-            return new Color[] { Color.FromArgb(236, 242, 250), Color.FromArgb(150, 172, 200), Color.FromArgb(86, 104, 138) };
+            return Silver(px);
 
         List<Color> found = new List<Color>();
         List<int> used = new List<int>();
